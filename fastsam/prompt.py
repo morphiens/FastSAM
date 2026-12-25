@@ -504,7 +504,8 @@ class FastSAMPrompt:
                           no_close_to_boundary=True,
                           check_no_touching_top=False,
                           percent_cover_for_fg_mask_to_consider_valid=10,
-                          split_multi_blob_masks=False):  # numpy
+                          split_multi_blob_masks=False,
+                          max_top_row_px=None):  # numpy
         if self.results is None:
             return False, None, None
         is_bad_reason = None
@@ -575,6 +576,14 @@ class FastSAMPrompt:
                     logging.debug(f"[REJECTED] {tag}: {reason}")
                     continue
 
+            if max_top_row_px is not None:
+                rows = np.flatnonzero(this_mask.any(axis=1))
+                if rows.size and rows[0] > max_top_row_px:
+                    reason = f"starts too far below image top (top_row={rows[0]}px, max={max_top_row_px}px)"
+                    _reject_mask(i, reason, mask_id)
+                    logging.debug(f"[REJECTED] {tag}: {reason}")
+                    continue
+
             if blade_edge_mask is not None:
                 bld = cv2.bitwise_and(this_mask, this_mask, mask=blade_edge_mask)
                 bld_white_percent = cv2.countNonZero(bld) / (cv2.countNonZero(blade_edge_mask) + 0.0001)
@@ -628,7 +637,7 @@ class FastSAMPrompt:
         scores = [m.get('score', 0) for i, m in enumerate(masks) if i in valid_masks]
         adaptive_score = 0
         if len(scores) > 1:
-            adaptive_score = float(min(scores) + (max(scores) - min(scores)) * 0.2)
+            adaptive_score = float(min(scores) + (max(scores) - min(scores)) * 0.0)
         logging.debug(f"valid_masks {debug_name} {valid_masks} {[round(float(a), 2) for a in scores]} {adaptive_score}")
         for i, annotation in enumerate(masks):
             if type(annotation) == dict:
