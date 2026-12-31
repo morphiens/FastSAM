@@ -535,8 +535,7 @@ class FastSAMPrompt:
                 mask = annotation
                 mask_id = i
 
-            this_mask = np.zeros((h, w))
-            this_mask[mask] = 1
+            mask_b = np.asarray(mask, dtype=bool)
 
             blob_suffix = ""
             if isinstance(annotation, dict) and annotation.get('blob_count', 1) > 1:
@@ -545,11 +544,11 @@ class FastSAMPrompt:
                     f" (sam #{annotation['parent_mask_index']})"
                 )
             tag = f"Mask {i}/{len(masks)}{blob_suffix}"
-            # check if sure background
-            nonzero_left = cv2.countNonZero(this_mask[:, 0])/h
-            nonzero_right = cv2.countNonZero(this_mask[:, -1])/h
-            nonzero_top = cv2.countNonZero(this_mask[0, :]) / w
-            nonzero_bottom = cv2.countNonZero(this_mask[-1, :]) / w
+            # Same ratios as the old full-frame this_mask tests, on the boolean mask.
+            nonzero_left = float(np.count_nonzero(mask_b[:, 0])) / h
+            nonzero_right = float(np.count_nonzero(mask_b[:, -1])) / h
+            nonzero_top = float(np.count_nonzero(mask_b[0, :])) / w
+            nonzero_bottom = float(np.count_nonzero(mask_b[-1, :])) / w
             logging.debug(f"[{tag}] boundary: top={nonzero_top:.2f} bottom={nonzero_bottom:.2f} "
                          f"left={nonzero_left:.2f} right={nonzero_right:.2f}")
 
@@ -577,7 +576,7 @@ class FastSAMPrompt:
                     continue
 
             if max_top_row_px is not None:
-                rows = np.flatnonzero(this_mask.any(axis=1))
+                rows = np.flatnonzero(mask_b.any(axis=1))
                 if rows.size and rows[0] > max_top_row_px:
                     reason = f"starts too far below image top (top_row={rows[0]}px, max={max_top_row_px}px)"
                     _reject_mask(i, reason, mask_id)
@@ -585,8 +584,10 @@ class FastSAMPrompt:
                     continue
 
             if blade_edge_mask is not None:
-                bld = cv2.bitwise_and(this_mask, this_mask, mask=blade_edge_mask)
-                bld_white_percent = cv2.countNonZero(bld) / (cv2.countNonZero(blade_edge_mask) + 0.0001)
+                bld_white_percent = (
+                    np.count_nonzero(mask_b & (np.asarray(blade_edge_mask) > 0))
+                    / (cv2.countNonZero(blade_edge_mask) + 0.0001)
+                )
                 if bld_white_percent < 0.5:
                     reason = f"low blade overlap (blade_pct={bld_white_percent * 100:.2f}%, thresh=50%)"
                     _reject_mask(i, reason, mask_id)
@@ -594,8 +595,10 @@ class FastSAMPrompt:
                     continue
 
             if sure_bg_mask is not None:
-                bld = cv2.bitwise_and(this_mask, this_mask, mask=sure_bg_mask)
-                bld_white_percent = cv2.countNonZero(bld) / (cv2.countNonZero(sure_bg_mask) + 0.0001)
+                bld_white_percent = (
+                    np.count_nonzero(mask_b & (np.asarray(sure_bg_mask) > 0))
+                    / (cv2.countNonZero(sure_bg_mask) + 0.0001)
+                )
                 if bld_white_percent > 0:
                     reason = f"overlaps sure-BG mask (bg_overlap_pct={bld_white_percent * 100:.2f}%)"
                     _reject_mask(i, reason, mask_id)
@@ -603,8 +606,10 @@ class FastSAMPrompt:
                     continue
 
             if sure_fg_mask is not None:
-                sure_fg = cv2.bitwise_and(this_mask, this_mask, mask=sure_fg_mask)
-                fg_percent = cv2.countNonZero(sure_fg) / (cv2.countNonZero(sure_fg_mask) + 0.0001)
+                fg_percent = (
+                    np.count_nonzero(mask_b & (np.asarray(sure_fg_mask) > 0))
+                    / (cv2.countNonZero(sure_fg_mask) + 0.0001)
+                )
                 fg_thresh = percent_cover_for_fg_mask_to_consider_valid / 100.0
                 if fg_percent <= fg_thresh:
                     reason = (
@@ -617,8 +622,11 @@ class FastSAMPrompt:
                 logging.debug(f"[  PASSED] {tag}: FG coverage check (fg_pct={fg_percent * 100:.2f}%)")
 
             if foreground is not None:
-                intr = cv2.bitwise_and(this_mask, this_mask, mask=foreground)
-                ovap = int(100 * (cv2.countNonZero(intr) / (cv2.countNonZero(this_mask) + 0.00001)))
+                area = int(np.count_nonzero(mask_b))
+                ovap = int(100 * (
+                    np.count_nonzero(mask_b & (np.asarray(foreground) > 0))
+                    / (area + 0.00001)
+                ))
                 if ovap <= 15:
                     reason = f"low foreground overlap (ovap={ovap}%, thresh=15%)"
                     _reject_mask(i, reason, mask_id)
